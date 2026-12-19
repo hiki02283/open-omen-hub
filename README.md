@@ -103,6 +103,7 @@ powershell -ExecutionPolicy Bypass -File scripts\package.ps1   # portable zip + 
 
 ## Credits
 
+- **[ethemdemirkaya](https://github.com/ethemdemirkaya)** — original HPilot project.
 - **[OmenMon](https://github.com/OmenMon/OmenMon)** by Piotr Szczepański — HP BIOS/EC reverse engineering (GPL-3.0).
 - **[OmenMon-Reborn](https://github.com/seakyy/OmenMon-Reborn)** & Linux `hp-wmi` — board quirks and mode tables.
 - **[PawnIO.Modules](https://github.com/namazso/PawnIO.Modules)** by namazso — signed `LpcACPIEC.bin` and `AMDFamily17.bin` modules (LGPL-2.1).
