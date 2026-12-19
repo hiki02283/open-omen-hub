@@ -1,0 +1,42 @@
+name: build
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Inno Setup
+        shell: pwsh
+        run: |
+          $url = gh api repos/jrsoftware/issrc/releases/latest --jq '.assets[] | select(.name | test("innosetup-.*-x64\\.exe$")) | .browser_download_url'
+          Invoke-WebRequest $url -OutFile is.exe
+          if ((Get-AuthenticodeSignature is.exe).Status -ne 'Valid') { throw 'Inno Setup signature is not valid' }
+          Start-Process -Wait ./is.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/CURRENTUSER','/NORESTART',"/DIR=$env:RUNNER_TEMP\inno"
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Package
+        shell: pwsh
+        run: ./scripts/package.ps1 -Iscc "$env:RUNNER_TEMP\inno\ISCC.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenOmenHub
+          path: dist/*
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $notes = if (Test-Path "docs/release-${{ github.ref_name }}.md") { "--notes-file=docs/release-${{ github.ref_name }}.md" } else { "--generate-notes" }
+          gh release view ${{ github.ref_name }} 2>$null
+          if ($LASTEXITCODE -eq 0) { gh release upload ${{ github.ref_name }} (Get-ChildItem dist/*).FullName --clobber; exit 0 }
+          gh release create ${{ github.ref_name }} (Get-ChildItem dist/*).FullName --title "Open Omen Hub ${{ github.ref_name }}" $notes
