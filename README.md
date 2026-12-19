@@ -2,8 +2,6 @@
 
 A lightweight, native Rust replacement for **OMEN Gaming Hub** on HP OMEN and Victus laptops — fan curves, live temperatures & wattage, GPU power control, keyboard RGB, quick panel, and a draggable **`Shift+F2`** performance overlay in a single ~1 MB app.
 
-> **Huge thanks to [ethemdemirkaya](https://github.com/ethemdemirkaya)** for creating the original project (**HPilot**) that Open Omen Hub is built on!
-
 ---
 
 ## Screenshots
@@ -105,7 +103,6 @@ powershell -ExecutionPolicy Bypass -File scripts\package.ps1   # portable zip + 
 
 ## Credits
 
-- **[ethemdemirkaya](https://github.com/ethemdemirkaya)** — Creator of the original project (**HPilot**) that made Open Omen Hub possible.
 - **[OmenMon](https://github.com/OmenMon/OmenMon)** by Piotr Szczepański — HP BIOS/EC reverse engineering (GPL-3.0).
 - **[OmenMon-Reborn](https://github.com/seakyy/OmenMon-Reborn)** & Linux `hp-wmi` — board quirks and mode tables.
 - **[PawnIO.Modules](https://github.com/namazso/PawnIO.Modules)** by namazso — signed `LpcACPIEC.bin` and `AMDFamily17.bin` modules (LGPL-2.1).
