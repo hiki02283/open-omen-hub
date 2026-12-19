@@ -1,6 +1,6 @@
 # Open Omen Hub
 
-A lightweight, native Rust replacement for **OMEN Gaming Hub** on HP OMEN and Victus laptops — fan curves, live temperatures & wattage, GPU power control, keyboard RGB, quick panel, and a draggable **`Shift+F2`** performance overlay in a single ~1 MB app.
+A lightweight, native Rust replacement for **OMEN Gaming Hub** on HP OMEN and Victus laptops — fan curves, live temperatures & wattage, GPU power control, keyboard RGB, quick panel, and a draggable **`Shift+F2`** performance overlay in a single ~1 MB app. 
 
 ---
 
