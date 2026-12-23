@@ -989,7 +989,7 @@ mod tests {
         c.start(&mut h);
         c.apply(&mut h, Control::Program("Silent".into()));
         c.tick(&mut h, false);
-        assert_eq!(h.take(), ["gpu Minimum", "mode 0x30", "levels 50 50"]);
+        assert_eq!(h.take(), ["gpu Minimum", "mode 0x31", "levels 50 50"]);
         c.tick(&mut h, false);
         assert!(h.take().is_empty()); // same level, recently refreshed
         h.temp = Some(70);
@@ -1015,7 +1015,7 @@ mod tests {
                 "mode 0x30",
                 "gpu Medium",
                 "levels 255 255",
-                "mode 0x50"
+                "mode 0x31"
             ]
         );
     }
@@ -1029,7 +1029,7 @@ mod tests {
         for _ in 0..MAX_BLIND {
             c.tick(&mut h, false);
         }
-        assert_eq!(control(&c), Control::Auto(MODE_DEFAULT));
+        assert_eq!(control(&c), Control::Auto(MODE_PERFORMANCE));
         assert!(c.state().error.is_some());
     }
     #[test]
@@ -1056,7 +1056,7 @@ mod tests {
         h.max = true;
         c.apply(&mut h, Control::Manual([30, 30]));
         c.tick(&mut h, false);
-        assert_eq!(h.take(), ["max false", "mode 0x30", "levels 30 30"]);
+        assert_eq!(h.take(), ["max false", "mode 0x31", "levels 30 30"]);
     }
     #[test]
     fn full_speed_with_fallback() {
@@ -1085,7 +1085,7 @@ mod tests {
         assert!(h.take().is_empty());
         c.command(&mut h, Cmd::Resume);
         c.tick(&mut h, false);
-        assert_eq!(h.take(), ["gpu Minimum", "mode 0x30", "levels 50 50"]);
+        assert_eq!(h.take(), ["gpu Minimum", "mode 0x31", "levels 50 50"]);
         c.release(&mut h);
         assert_eq!(h.take().last().unwrap(), "gpu Medium");
     }
