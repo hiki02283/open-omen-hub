@@ -228,9 +228,7 @@ pub fn current() -> Option<u32> {
     let Ok(g) = state().lock() else {
         return None;
     };
-    if g.child.is_none() {
-        return None;
-    }
+    g.child.as_ref()?;
     let mut fg_pid = 0u32;
     unsafe {
         let hwnd = GetForegroundWindow();
