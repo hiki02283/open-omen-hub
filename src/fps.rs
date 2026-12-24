@@ -136,10 +136,13 @@ pub fn start() {
                 }
                 if pid_col.is_none() || ms_col.is_none() {
                     let cols: Vec<&str> = line.split(',').map(str::trim).collect();
-                    pid_col = cols.iter().position(|c| *c == "ProcessID");
-                    ms_col = cols
+                    pid_col = cols
                         .iter()
-                        .position(|c| *c == "MsBetweenPresents" || *c == "FrameTime");
+                        .position(|c| c.eq_ignore_ascii_case("ProcessID"));
+                    ms_col = cols.iter().position(|c| {
+                        c.eq_ignore_ascii_case("msBetweenPresents")
+                            || c.eq_ignore_ascii_case("FrameTime")
+                    });
                     continue;
                 }
                 let (Some(pi), Some(mi)) = (pid_col, ms_col) else {
