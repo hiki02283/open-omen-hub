@@ -2435,54 +2435,20 @@ pub fn overlay(ui: &mut Ui, s: &mut State) {
         Style::new(10.0, p.text).figures(),
     );
 
-    // FPS clickable toggle box (ON/OFF) powered by Vanguard-safe PresentMon ETW.
+    // Permanent live FPS readout powered by Vanguard-safe PresentMon ETW (runs while overlay is open).
     let fps_box = rect(fps_x, mid_y, fps_w, 34.0);
-    let fid = id("ov-fps-toggle", 0);
-    let (fhover, fclick) = ui.hit(fid, fps_box);
-    if fclick {
-        s.ov_fps = !s.ov_fps;
-        if s.ov_fps {
-            crate::fps::start();
-        } else {
-            crate::fps::stop();
-        }
-    }
-    let fps_val = if s.ov_fps {
-        crate::fps::current().map_or("--".to_owned(), |f| f.to_string())
-    } else {
-        "OFF".to_owned()
-    };
-    ui.c.fill(
-        fps_box,
-        6.0,
-        if s.ov_fps {
-            p.accent.alpha(0.18)
-        } else if fhover {
-            p.raised.alpha(0.85)
-        } else {
-            p.raised.alpha(0.55)
-        },
-    );
-    if s.ov_fps {
-        ui.c.border(fps_box, 6.0, 1.0, p.accent.alpha(0.75));
-    }
+    let fps_val = crate::fps::current().map_or("--".to_owned(), |f| f.to_string());
+    ui.c.fill(fps_box, 6.0, p.accent.alpha(0.16));
+    ui.c.border(fps_box, 6.0, 1.0, p.accent.alpha(0.75));
     ui.c.text(
         rect(fps_box.x, fps_box.y + 3.0, fps_box.w, 13.0),
         "FPS",
-        Style::new(9.5, if s.ov_fps { p.accent } else { p.muted })
-            .center()
-            .bold(),
+        Style::new(9.5, p.accent).center().bold(),
     );
     ui.c.text(
         rect(fps_box.x, fps_box.y + 16.0, fps_box.w, 15.0),
         &fps_val,
-        Style::new(
-            if s.ov_fps { 10.5 } else { 9.5 },
-            if s.ov_fps { p.text } else { p.muted },
-        )
-        .figures()
-        .center()
-        .bold(),
+        Style::new(10.5, p.text).figures().center().bold(),
     );
 
     // Bottom row: Fan RPM on left + Auto | MAX | Prog on right.

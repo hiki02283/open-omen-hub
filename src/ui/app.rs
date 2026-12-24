@@ -108,7 +108,6 @@ pub struct State {
     pub hsv: Option<[f32; 3]>,
     pub hex: Option<String>,
     pub kbd_advanced: bool,
-    pub ov_fps: bool,
     pub preset_name: String,
 
     pub rates: Vec<u32>,
@@ -375,7 +374,6 @@ pub fn run(o: Options) -> windows::core::Result<()> {
             hsv: None,
             hex: None,
             kbd_advanced: false,
-            ov_fps: false,
             preset_name: String::new(),
             rates: Vec::new(),
             rate: 0,
@@ -1246,6 +1244,7 @@ pub fn toggle_overlay() {
         a.overlay = Some(Window { hwnd, ui: None });
         a.update_visible();
     });
+    crate::fps::start();
     unsafe {
         let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 244, LWA_ALPHA);
         let round = DWMWCP_ROUND;
@@ -1271,7 +1270,6 @@ fn close(kind: isize) {
                         a.overlay_pos = Some((rc.left, rc.top));
                     }
                 }
-                a.s.ov_fps = false;
                 crate::fps::stop();
                 a.overlay.take()
             }
@@ -1337,18 +1335,13 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 let _ = ScreenToClient(hwnd, &mut pt);
                 let mut rc = RECT::default();
                 let _ = GetClientRect(hwnd, &mut rc);
-                // Bottom 38 logical px (Auto | MAX | Prog), right 56 px below header (Base/High/Max),
-                // and the FPS toggle box stay clickable; everywhere else drags the overlay smoothly.
+                // Bottom 38 logical px (Auto | MAX | Prog) and right 56 px below header (Base/High/Max)
+                // stay clickable; everywhere else drags the overlay smoothly.
                 let btn_bottom = (38.0 / k) as i32;
                 let btn_right = (56.0 / k) as i32;
                 let header_h = (32.0 / k) as i32;
-                let fps_hit = pt.x >= ((304.0 - 54.0 - 10.0 - 52.0) / k) as i32
-                    && pt.x < rc.right - btn_right
-                    && pt.y >= (74.0 / k) as i32
-                    && pt.y <= (116.0 / k) as i32;
                 if pt.y >= rc.bottom - btn_bottom
                     || (pt.x >= rc.right - btn_right && pt.y >= header_h)
-                    || fps_hit
                 {
                     return LRESULT(HTCLIENT as isize);
                 }
