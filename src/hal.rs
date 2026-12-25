@@ -101,12 +101,16 @@ const QUIET_BOARDS: &[&str] = &["88EE", "88F8", "8A25", "8A26"];
 const CURRENT_MODE_BOARDS: &[&str] = &[
     "8902", "8A44", "8A4D", "8BAA", "8BA9", "8BAB", "8BB3", "8BC2", "8BCA", "8BCD", "8C76", "8C77",
     "8C78", "8D26", "8D3F", "8D40", "8D41", "8D42", "8D87", "8D88", "8DD0", "8DD6", "8E35", "8E41",
-    "8F1C",
+    "8E5F", "8F1C",
 ];
+/// Boards that use current mode numbers (0x30/0x31/0x50) but must still release
+/// manual fan control with `[0xFF, 0xFF]` (sending `[0, 0]` latches fans to 0 RPM).
+const RELEASE_FF_BOARDS: &[&str] = &["8E5F"];
 /// Return to automatic at level 0 instead of 0xFF, and only accept levels
 /// right after the fan count was queried.
 fn is_s_series(board: &str) -> bool {
-    !LEGACY_MODE_BOARDS[..10].contains(&board)
+    !RELEASE_FF_BOARDS.contains(&board)
+        && !LEGACY_MODE_BOARDS[..10].contains(&board)
         && (LEGACY_MODE_BOARDS.contains(&board) || CURRENT_MODE_BOARDS.contains(&board))
 }
 
@@ -313,9 +317,18 @@ impl Hal for Laptop {
         Some(self.common_mode(m))
     }
     fn set_mode(&mut self, mode: u8) -> Res {
-        s(self.bios.set_fan_mode(self.native_mode(mode)))?;
-        self.last_mode = Some(mode);
-        Ok(())
+        let native = self.native_mode(mode);
+        let r = s(self.bios.set_fan_mode(native));
+        if r.is_ok() {
+            self.last_mode = Some(mode);
+        }
+        crate::log!(
+            "native_mode {native:#04x} (legacy={}, s_series={}): {}",
+            self.legacy_modes,
+            self.s_series,
+            if r.is_ok() { "ok" } else { "err" }
+        );
+        r
     }
     fn max(&mut self) -> bool {
         self.bios.max_fan().unwrap_or(false)
@@ -635,5 +648,16 @@ impl<H: Hal> Hal for Logged<H> {
     }
     fn adapter(&mut self) -> u8 {
         self.0.adapter()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn board_8e5f_uses_current_modes_and_ff_release() {
+        assert!(CURRENT_MODE_BOARDS.contains(&"8E5F"));
+        assert!(!is_s_series("8E5F"));
     }
 }

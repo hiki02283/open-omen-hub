@@ -526,13 +526,13 @@ impl Core {
             self.check(r);
         }
         if was_moded && !to_moded {
-            self.end_program(hal);
+            self.end_program(hal, !matches!(target, Control::Auto(_)));
             self.before = None;
         }
         if to_moded && self.before.is_none() {
             let mode = match from {
                 Control::Auto(m) => m,
-                _ => hal.mode().unwrap_or(MODE_DEFAULT),
+                _ => hal.mode().unwrap_or(MODE_PERFORMANCE),
             };
             self.before = Some((mode, hal.gpu_power().map(gpu_level)));
         }
@@ -583,14 +583,16 @@ impl Core {
     }
 
     /// Undoes what the running program changed.
-    fn end_program(&mut self, hal: &mut dyn Hal) {
+    fn end_program(&mut self, hal: &mut dyn Hal, restore_mode: bool) {
         let _ = hal.set_levels([0xFF; 2], false);
         if self.cfg.level_needs_manual {
             hal.set_manual(false);
         }
         if let Some((mode, gpu)) = self.before {
-            let r = hal.set_mode(mode);
-            self.check(r);
+            if restore_mode {
+                let r = hal.set_mode(mode);
+                self.check(r);
+            }
             if let Some(g) = gpu
                 && hal.gpu_power().map(gpu_level) != Some(g)
             {
@@ -608,7 +610,7 @@ impl Core {
                     let r = hal.set_max(false);
                     self.check(r);
                 }
-                self.end_program(hal);
+                self.end_program(hal, true);
             }
             Control::Manual(_) => {
                 let _ = hal.set_levels([0xFF; 2], false);
@@ -1026,7 +1028,6 @@ mod tests {
             h.take(),
             [
                 "levels 255 255",
-                "mode 0x30",
                 "gpu Medium",
                 "levels 255 255",
                 "mode 0x31"
