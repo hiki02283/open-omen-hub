@@ -550,7 +550,9 @@ impl Core {
                 }
                 // Not every model accepts this; the mode change still counts.
                 let _ = hal.set_levels([0xFF; 2], false);
-                hal.set_mode(MODE_PERFORMANCE)
+                let r = hal.set_mode(MODE_PERFORMANCE);
+                hal.release_manual();
+                r
             }
             Control::Program(n) => {
                 // `drive` sets levels and mode.
@@ -599,6 +601,7 @@ impl Core {
                 self.set_gpu(hal, g);
             }
         }
+        hal.release_manual();
     }
 
     /// Gives the fans back to the firmware, on exit and before sleep.
@@ -618,6 +621,7 @@ impl Core {
                     hal.set_manual(false);
                 }
                 let r = hal.set_mode(MODE_PERFORMANCE);
+                hal.release_manual();
                 self.check(r);
             }
             // Stopped fans must not outlive the program that stopped them.

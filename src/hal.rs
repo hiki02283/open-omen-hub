@@ -52,6 +52,8 @@ pub trait Hal {
     fn set_levels(&mut self, levels: [u8; 2], via_ec: bool) -> Res;
     fn set_manual(&mut self, on: bool);
     fn set_countdown(&mut self, secs: u8);
+    /// Clears any latched manual-control / countdown state when returning to BIOS Auto.
+    fn release_manual(&mut self) {}
     fn mode(&mut self) -> Option<u8>;
     fn set_mode(&mut self, mode: u8) -> Res;
     fn max(&mut self) -> bool;
@@ -310,6 +312,17 @@ impl Hal for Laptop {
     fn set_countdown(&mut self, secs: u8) {
         if let Some(ec) = &self.ec {
             ec.write(reg::XFCD, secs);
+        }
+    }
+    fn release_manual(&mut self) {
+        // On 8E5F, calling 0x2E([0xFF, 0xFF]) / 0x1A leaves OMCC=0x06 and
+        // XFCD=120s latched, holding the fan near its previous speed until cleared.
+        if RELEASE_FF_BOARDS.contains(&self.info.board.as_str())
+            && let Some(ec) = &self.ec
+        {
+            let omcc = ec.write(reg::OMCC, 0x00);
+            let xfcd = ec.write(reg::XFCD, 0x00);
+            crate::log!("release_manual OMCC=0({omcc}) XFCD=0({xfcd})");
         }
     }
     fn mode(&mut self) -> Option<u8> {
@@ -593,6 +606,9 @@ impl<H: Hal> Hal for Logged<H> {
     }
     fn set_countdown(&mut self, secs: u8) {
         self.0.set_countdown(secs)
+    }
+    fn release_manual(&mut self) {
+        self.0.release_manual()
     }
     fn mode(&mut self) -> Option<u8> {
         self.0.mode()

@@ -129,7 +129,9 @@ fn run(args: &[&str]) -> Res {
             })?;
             let _ = hw.set_max(false);
             let _ = hw.set_levels([0xFF; 2], false);
-            hw.set_mode(mode)
+            let r = hw.set_mode(mode);
+            hw.release_manual();
+            r
         }
         ["fan", "max", v] => hw.set_max(flag(v)?),
         ["fan", "off", v] => hw.set_off(flag(v)?),
