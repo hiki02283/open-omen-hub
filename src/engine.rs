@@ -9,7 +9,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::bios::{Colors, ComGuard};
-use crate::config::{Config, GpuLevel, MODE_DEFAULT, MODE_PERFORMANCE};
+use crate::config::{Config, GpuLevel, MODE_DEFAULT, MODE_PERFORMANCE, Point};
 use crate::curve::{self, Lag};
 use crate::hal::{Demo, Hal, Info, Laptop, Logged, gpu_level};
 use crate::os::{self, Power};
@@ -325,6 +325,61 @@ const FULL: u8 = 80;
 const SPIN_UP: Duration = Duration::from_secs(15);
 /// Readings a program may miss in a row before it gives up.
 const MAX_BLIND: u32 = 5;
+/// Built-in independent Automatic fan curve for boards whose BIOS leaves fans
+/// slow during CPU-only load (e.g. HP Victus 8E5F BIOS F.15).
+/// CPU fan tracks CPU temp; GPU fan tracks GPU temp independently.
+const AUTO_CURVE: &[Point] = &[
+    Point {
+        temp: 0,
+        cpu: 0,
+        gpu: 0,
+    },
+    Point {
+        temp: 45,
+        cpu: 0,
+        gpu: 0,
+    },
+    Point {
+        temp: 50,
+        cpu: 20,
+        gpu: 0,
+    },
+    Point {
+        temp: 55,
+        cpu: 24,
+        gpu: 20,
+    },
+    Point {
+        temp: 60,
+        cpu: 27,
+        gpu: 24,
+    },
+    Point {
+        temp: 68,
+        cpu: 35,
+        gpu: 34,
+    },
+    Point {
+        temp: 76,
+        cpu: 43,
+        gpu: 44,
+    },
+    Point {
+        temp: 82,
+        cpu: 49,
+        gpu: 52,
+    },
+    Point {
+        temp: 86,
+        cpu: 53,
+        gpu: 56,
+    },
+    Point {
+        temp: 90,
+        cpu: 57,
+        gpu: 56,
+    },
+];
 
 impl Core {
     fn new(cfg: Config, shared: Shared) -> Self {
@@ -371,8 +426,32 @@ impl Core {
         }
     }
 
+    fn auto_curve_active(&self) -> bool {
+        self.state()
+            .info
+            .as_ref()
+            .is_some_and(|i| crate::hal::uses_auto_curve(&i.board))
+    }
+
+    fn release_auto(&mut self, hal: &mut dyn Hal) {
+        if self.written == Some([0xFF; 2]) {
+            return;
+        }
+        if self.cfg.level_needs_manual {
+            hal.set_manual(false);
+        }
+        let _ = hal.set_levels([0xFF; 2], false);
+        let r = hal.set_mode(MODE_PERFORMANCE);
+        hal.release_manual();
+        self.check(r);
+        self.written = Some([0xFF; 2]);
+        self.refreshed = None;
+        self.state().target = None;
+    }
+
     fn interval(&self) -> Duration {
-        let running = !matches!(self.state().control, Control::Auto(_));
+        let running =
+            !matches!(self.state().control, Control::Auto(_)) || self.auto_curve_active();
         Duration::from_secs(if self.suspended {
             3600
         } else if self.visible {
@@ -402,8 +481,13 @@ impl Core {
         };
         {
             let mut s = self.state();
-            s.control = control;
+            s.control = control.clone();
             s.link = Link::Ready;
+        }
+        if matches!(control, Control::Auto(_)) && self.auto_curve_active() {
+            // Assume firmware is in control at startup so a cool idle launch
+            // sends zero writes, while a hot launch ramps up on the first tick.
+            self.written = Some([0xFF; 2]);
         }
         if self.cfg.apply_on_start {
             let has_gpu = self.state().info.as_ref().is_some_and(|i| i.gpu_power);
@@ -483,6 +567,11 @@ impl Core {
                     // so ending it later restores the right thing.
                     if !matches!(c, Control::Auto(_)) {
                         self.apply(hal, c);
+                    } else if self.auto_curve_active() {
+                        self.written = None;
+                        self.refreshed = None;
+                        self.lag_cpu = Lag::default();
+                        self.lag_gpu = Lag::default();
                     }
                 }
             }
@@ -544,6 +633,11 @@ impl Core {
         self.lag_cpu = Lag::default();
         self.lag_gpu = Lag::default();
         let r = match &target {
+            Control::Auto(_) if self.auto_curve_active() => {
+                // `drive` evaluates AUTO_CURVE immediately on this tick and
+                // releases cleanly to firmware when temps are cool or blind.
+                Ok(())
+            }
             Control::Auto(_) => {
                 if self.cfg.level_needs_manual {
                     hal.set_manual(false);
@@ -629,6 +723,11 @@ impl Core {
                 let r = hal.set_off(false);
                 self.check(r);
             }
+            Control::Auto(_) if self.auto_curve_active() => {
+                if self.written.is_some_and(|w| w != [0xFF; 2]) {
+                    self.release_auto(hal);
+                }
+            }
             Control::Auto(_) => {}
         }
     }
@@ -710,6 +809,32 @@ impl Core {
             (s.control.clone(), s.hottest, s.cpu, s.gpu)
         };
         let (levels, mode) = match &control {
+            Control::Auto(_) if self.auto_curve_active() => {
+                if self.blind >= MAX_BLIND {
+                    self.release_auto(hal);
+                    return;
+                }
+                let Some(t_cpu) = cpu_temp.or(hottest) else {
+                    self.release_auto(hal);
+                    return;
+                };
+                let t_cpu = self.lag_cpu.update(t_cpu, self.cfg.hysteresis);
+                let cpu_lvl = curve::levels(AUTO_CURVE, t_cpu, &self.cfg)[0];
+                let gpu_lvl = match gpu_temp {
+                    Some(t_gpu) => {
+                        let t_gpu = self.lag_gpu.update(t_gpu, self.cfg.hysteresis);
+                        curve::levels(AUTO_CURVE, t_gpu, &self.cfg)[1]
+                    }
+                    None => 0,
+                };
+                let levels = [cpu_lvl, gpu_lvl];
+                if levels == [0, 0] {
+                    // Never send [0, 0] on 8E5F (latches fans to 0 RPM).
+                    self.release_auto(hal);
+                    return;
+                }
+                (levels, Some(MODE_PERFORMANCE))
+            }
             Control::Program(name) => {
                 let Some(p) = self.cfg.program(name) else {
                     return;
@@ -891,7 +1016,10 @@ mod tests {
 
     /// Records writes; the test sets the temperature.
     struct Fake {
+        board: Option<&'static str>,
         temp: Option<u8>,
+        cpu_temp: Option<Option<u8>>,
+        gpu_temp: Option<Option<u8>>,
         log: Vec<String>,
         max: bool,
         off: bool,
@@ -901,11 +1029,27 @@ mod tests {
     impl Fake {
         fn new(temp: u8) -> Self {
             Self {
+                board: None,
                 temp: Some(temp),
+                cpu_temp: None,
+                gpu_temp: None,
                 log: vec![],
                 max: false,
                 off: false,
                 gpu: GpuLevel::Medium,
+                inner: Demo::default(),
+            }
+        }
+        fn on_board(board: &'static str, cpu: Option<u8>, gpu: Option<u8>) -> Self {
+            Self {
+                board: Some(board),
+                temp: None,
+                cpu_temp: Some(cpu),
+                gpu_temp: Some(gpu),
+                log: vec![],
+                max: false,
+                off: false,
+                gpu: GpuLevel::Maximum,
                 inner: Demo::default(),
             }
         }
@@ -915,10 +1059,18 @@ mod tests {
     }
     impl Hal for Fake {
         fn info(&mut self) -> Info {
-            self.inner.info()
+            let mut info = self.inner.info();
+            if let Some(b) = self.board {
+                info.board = b.into();
+            }
+            info
         }
-        fn temperature(&mut self, _: &str) -> Option<u8> {
-            self.temp
+        fn temperature(&mut self, source: &str) -> Option<u8> {
+            match source {
+                "CPUT" if self.cpu_temp.is_some() => self.cpu_temp.unwrap(),
+                "GPTM" if self.gpu_temp.is_some() => self.gpu_temp.unwrap(),
+                _ => self.temp,
+            }
         }
         fn fans(&mut self) -> Fans {
             Fans::default()
@@ -929,6 +1081,9 @@ mod tests {
         }
         fn set_manual(&mut self, _: bool) {}
         fn set_countdown(&mut self, _: u8) {}
+        fn release_manual(&mut self) {
+            self.log.push("release_manual".into());
+        }
         fn mode(&mut self) -> Option<u8> {
             self.inner.mode()
         }
@@ -1016,7 +1171,10 @@ mod tests {
         c.tick(&mut h, false);
         assert_eq!(h.take(), ["levels 43 43"]); // 73 °C with hysteresis
         c.release(&mut h);
-        assert_eq!(h.take(), ["levels 255 255", "mode 0x30", "gpu Medium"]);
+        assert_eq!(
+            h.take(),
+            ["levels 255 255", "mode 0x30", "gpu Medium", "release_manual"]
+        );
     }
     #[test]
     fn switching_programs_remembers_the_original_state() {
@@ -1033,8 +1191,10 @@ mod tests {
             [
                 "levels 255 255",
                 "gpu Medium",
+                "release_manual",
                 "levels 255 255",
-                "mode 0x31"
+                "mode 0x31",
+                "release_manual",
             ]
         );
     }
@@ -1089,7 +1249,10 @@ mod tests {
         c.tick(&mut h, false);
         assert_eq!(h.take(), ["mode 0x31", "levels 80 80", "max true"]);
         c.release(&mut h);
-        assert_eq!(h.take(), ["max false", "levels 255 255", "mode 0x30"]);
+        assert_eq!(
+            h.take(),
+            ["max false", "levels 255 255", "mode 0x30", "release_manual"]
+        );
     }
     #[test]
     fn sleep_and_resume() {
@@ -1099,14 +1262,17 @@ mod tests {
         c.tick(&mut h, false);
         h.take();
         c.command(&mut h, Cmd::Suspend);
-        assert_eq!(h.take(), ["levels 255 255", "mode 0x30", "gpu Medium"]);
+        assert_eq!(
+            h.take(),
+            ["levels 255 255", "mode 0x30", "gpu Medium", "release_manual"]
+        );
         c.tick(&mut h, false);
         assert!(h.take().is_empty());
         c.command(&mut h, Cmd::Resume);
         c.tick(&mut h, false);
         assert_eq!(h.take(), ["gpu Minimum", "mode 0x31", "levels 50 50"]);
         c.release(&mut h);
-        assert_eq!(h.take().last().unwrap(), "gpu Medium");
+        assert!(h.take().contains(&"gpu Medium".to_string()));
     }
     #[test]
     fn deleting_the_running_program_is_safe() {
@@ -1145,5 +1311,87 @@ mod tests {
                 "Control(Auto(2))"
             ]
         );
+    }
+
+    #[test]
+    fn board_8e5f_auto_idle_never_sends_zero_level() {
+        let (mut c, mut h) = (core(), Fake::on_board("8E5F", Some(40), Some(40)));
+        c.start(&mut h);
+        assert_eq!(c.interval(), Duration::from_secs(c.cfg.interval_background as u64));
+        c.tick(&mut h, false);
+        assert!(h.take().is_empty()); // idle startup touches nothing
+        h.cpu_temp = Some(Some(60));
+        h.gpu_temp = Some(Some(45));
+        c.tick(&mut h, false);
+        assert_eq!(h.take(), ["mode 0x31", "levels 27 0"]);
+        // Cooling below 45°C (past hysteresis) releases to firmware 0xFF, never [0, 0].
+        h.cpu_temp = Some(Some(40));
+        c.tick(&mut h, false);
+        c.tick(&mut h, false);
+        assert_eq!(h.take(), ["levels 255 255", "mode 0x31", "release_manual"]);
+        // Subsequent idle ticks do not spam firmware.
+        c.tick(&mut h, false);
+        assert!(h.take().is_empty());
+    }
+
+    #[test]
+    fn board_8e5f_auto_ramps_independently_on_cpu_stress() {
+        let (mut c, mut h) = (core(), Fake::on_board("8E5F", Some(90), Some(50)));
+        c.start(&mut h);
+        c.tick(&mut h, false);
+        assert_eq!(h.take(), ["mode 0x31", "levels 57 0"]);
+
+        h.cpu_temp = Some(Some(100));
+        h.gpu_temp = Some(Some(64));
+        c.tick(&mut h, false);
+        assert_eq!(h.take(), ["levels 57 29"]);
+
+        h.gpu_temp = Some(Some(86));
+        c.tick(&mut h, false);
+        assert_eq!(h.take(), ["levels 57 56"]);
+
+        // Sleeping dGPU (D3) returns None -> cleared after >2 missed reads.
+        h.gpu_temp = Some(None);
+        for _ in 0..3 {
+            c.tick(&mut h, false);
+        }
+        assert_eq!(h.take(), ["levels 57 0"]);
+    }
+
+    #[test]
+    fn board_8e5f_auto_releases_on_sleep_exit_and_blind() {
+        let (mut c, mut h) = (core(), Fake::on_board("8E5F", Some(90), Some(50)));
+        c.start(&mut h);
+        c.tick(&mut h, false);
+        assert_eq!(h.take(), ["mode 0x31", "levels 57 0"]);
+
+        // Suspend releases back to firmware.
+        c.command(&mut h, Cmd::Suspend);
+        assert_eq!(h.take(), ["levels 255 255", "mode 0x31", "release_manual"]);
+        c.tick(&mut h, false);
+        assert!(h.take().is_empty());
+
+        // Resume re-engages the curve when still hot.
+        c.command(&mut h, Cmd::Resume);
+        c.tick(&mut h, false);
+        assert_eq!(h.take(), ["mode 0x31", "levels 57 0"]);
+
+        // Blind sensors release cleanly once.
+        h.cpu_temp = Some(None);
+        h.gpu_temp = Some(None);
+        for _ in 0..MAX_BLIND {
+            c.tick(&mut h, false);
+        }
+        assert_eq!(h.take(), ["levels 255 255", "mode 0x31", "release_manual"]);
+        c.tick(&mut h, false);
+        assert!(h.take().is_empty());
+
+        // Restore sensors, ramp up (85 + 3 hysteresis = 88°C -> 55), then release on exit.
+        h.cpu_temp = Some(Some(85));
+        h.gpu_temp = Some(Some(45));
+        c.tick(&mut h, false);
+        assert_eq!(h.take(), ["mode 0x31", "levels 55 0"]);
+        c.release(&mut h);
+        assert_eq!(h.take(), ["levels 255 255", "mode 0x31", "release_manual"]);
     }
 }

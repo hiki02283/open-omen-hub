@@ -676,12 +676,24 @@ fn quick_cooling(ui: &mut Ui, s: &mut State, r: Rect, name: &str) {
 
 // --- Fans (embedded in Overview) -------------------------------------------------
 
-fn fan_auto(ui: &mut Ui, b: Rect, _s: &mut State, _mode: u8) {
+fn fan_auto(ui: &mut Ui, b: Rect, s: &mut State, _mode: u8) {
     let p = ui.p;
-    let m = t(
-        "Otomatik denetimde fan hızına bilgisayarın kendi yazılımı karar verir.",
-        "With automatic control the laptop's own firmware decides the fan speed.",
-    );
+    let smart = s
+        .snap
+        .info
+        .as_ref()
+        .is_some_and(|i| crate::hal::uses_auto_curve(&i.board));
+    let m = if smart {
+        t(
+            "Otomatik denetimde işlemci ve GPU fanları kendi sıcaklıklarına göre bağımsız yönetilir.",
+            "With automatic control, CPU and GPU fans ramp independently based on their own temperatures.",
+        )
+    } else {
+        t(
+            "Otomatik denetimde fan hızına bilgisayarın kendi yazılımı karar verir.",
+            "With automatic control the laptop's own firmware decides the fan speed.",
+        )
+    };
     ui.c.text(rect(b.x, b.y + 4.0, b.w, 28.0), m, Style::new(13.0, p.muted).wrap());
 }
 

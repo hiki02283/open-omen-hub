@@ -108,6 +108,13 @@ const CURRENT_MODE_BOARDS: &[&str] = &[
 /// Boards that use current mode numbers (0x30/0x31/0x50) but must still release
 /// manual fan control with `[0xFF, 0xFF]` (sending `[0, 0]` latches fans to 0 RPM).
 const RELEASE_FF_BOARDS: &[&str] = &["8E5F"];
+/// Boards whose BIOS firmware fails to ramp fans properly under CPU-only load,
+/// so Automatic mode drives a built-in independent curve (releasing cleanly to
+/// firmware `[0xFF, 0xFF]` when cool/idle, on sleep, on exit, or if blind).
+const AUTO_CURVE_BOARDS: &[&str] = &["8E5F"];
+pub fn uses_auto_curve(board: &str) -> bool {
+    AUTO_CURVE_BOARDS.contains(&board)
+}
 /// Return to automatic at level 0 instead of 0xFF, and only accept levels
 /// right after the fan count was queried.
 fn is_s_series(board: &str) -> bool {
@@ -675,5 +682,7 @@ mod tests {
     fn board_8e5f_uses_current_modes_and_ff_release() {
         assert!(CURRENT_MODE_BOARDS.contains(&"8E5F"));
         assert!(!is_s_series("8E5F"));
+        assert!(uses_auto_curve("8E5F"));
+        assert!(!uses_auto_curve("DEMO"));
     }
 }
