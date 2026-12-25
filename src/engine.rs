@@ -297,7 +297,8 @@ struct Core {
     visible: bool,
     suspended: bool,
     on_ac: bool,
-    lag: Lag,
+    lag_cpu: Lag,
+    lag_gpu: Lag,
     /// Levels last written, and when the firmware was last told to keep them.
     written: Option<[u8; 2]>,
     refreshed: Option<Instant>,
@@ -333,7 +334,8 @@ impl Core {
             visible: false,
             suspended: false,
             on_ac: os::power().on_ac,
-            lag: Lag::default(),
+            lag_cpu: Lag::default(),
+            lag_gpu: Lag::default(),
             written: None,
             refreshed: None,
             before: None,
@@ -539,7 +541,8 @@ impl Core {
         self.state().target = None;
         self.refreshed = None;
         self.blind = 0;
-        self.lag = Lag::default();
+        self.lag_cpu = Lag::default();
+        self.lag_gpu = Lag::default();
         let r = match &target {
             Control::Auto(_) => {
                 if self.cfg.level_needs_manual {
@@ -696,9 +699,9 @@ impl Core {
 
     /// Writes fan levels when they change, and often enough to keep them.
     fn drive(&mut self, hal: &mut dyn Hal) {
-        let (control, hottest) = {
+        let (control, hottest, cpu_temp, gpu_temp) = {
             let s = self.state();
-            (s.control.clone(), s.hottest)
+            (s.control.clone(), s.hottest, s.cpu, s.gpu)
         };
         let (levels, mode) = match &control {
             Control::Program(name) => {
@@ -709,9 +712,20 @@ impl Core {
                     self.fail("temperature sensors stopped responding".into());
                     return self.apply(hal, Control::Auto(MODE_PERFORMANCE));
                 }
-                let Some(t) = hottest else { return };
-                let t = self.lag.update(t, self.cfg.hysteresis);
-                (curve::levels(&p.points, t, &self.cfg), Some(MODE_PERFORMANCE))
+                // CPU fan follows CPU temp (fallback to hottest); GPU fan follows GPU temp independently.
+                let Some(t_cpu) = cpu_temp.or(hottest) else {
+                    return;
+                };
+                let t_cpu = self.lag_cpu.update(t_cpu, self.cfg.hysteresis);
+                let cpu_lvl = curve::levels(&p.points, t_cpu, &self.cfg)[0];
+                let gpu_lvl = match gpu_temp {
+                    Some(t_gpu) => {
+                        let t_gpu = self.lag_gpu.update(t_gpu, self.cfg.hysteresis);
+                        curve::levels(&p.points, t_gpu, &self.cfg)[1]
+                    }
+                    None => 0, // dGPU sleeping (D3) -> keep GPU fan off/idle
+                };
+                ([cpu_lvl, gpu_lvl], Some(MODE_PERFORMANCE))
             }
             // A constant speed must not cook the machine either.
             Control::Manual(_) if hottest.is_some_and(|t| t >= 97) => {

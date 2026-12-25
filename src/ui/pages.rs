@@ -921,17 +921,22 @@ fn curve_editor(ui: &mut Ui, r: Rect, s: &mut State, index: usize) {
         l += 10.0;
     }
 
-    // Where the machine is right now.
-    if let Some(t) = s.snap.hottest {
+    // Where the selected fan's own sensor is right now (CPU or GPU).
+    let (cur_temp, cur_col) = if s.fan == 0 {
+        (s.snap.cpu.or(s.snap.hottest), p.accent)
+    } else {
+        (s.snap.gpu, p.cool)
+    };
+    if let Some(t) = cur_temp {
         let x = px(t as f32);
-        ui.c.line((x, r.y), (x, r.bottom()), 1.5, p.text.alpha(0.5));
+        ui.c.line((x, r.y), (x, r.bottom()), 1.5, cur_col.alpha(0.7));
         let left = x > r.right() - 50.0;
         let tag = if left {
             rect(x - 46.0, r.y, 40.0, 16.0)
         } else {
             rect(x + 6.0, r.y, 40.0, 16.0)
         };
-        let st = Style::new(12.0, p.text).bold();
+        let st = Style::new(12.0, cur_col).bold();
         ui.c.text(tag, &format!("{t}°"), if left { st.right() } else { st });
     }
 
